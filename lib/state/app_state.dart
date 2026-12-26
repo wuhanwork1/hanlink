@@ -12,6 +12,8 @@ import '../models/tail_device.dart';
 import '../services/device_store.dart';
 import '../services/rustdesk_service.dart';
 import '../services/tailscale_service.dart';
+import '../stream/capture_backend.dart';
+import '../stream/host_server.dart';
 
 /// HanLink 全局状态：负责 Tailscale 快照、连接流程编排、内网巡检、导航与搜索筛选。
 class AppState extends ChangeNotifier {
@@ -23,7 +25,14 @@ class AppState extends ChangeNotifier {
     DeviceStore? store,
     TailscaleService? tailscaleService,
     RustDeskService? rustdeskService,
+    HanLinkHostServer? hostServer,
   })  : store = store ?? DeviceStore(),
+        hostServer = hostServer ??
+            HanLinkHostServer(
+              backend: PlatformEnv.useMockBackend
+                  ? DemoCaptureBackend()
+                  : MethodChannelCaptureBackend(),
+            ),
         tailscaleService = tailscaleService ??
             (PlatformEnv.useMockBackend
                 ? DemoTailscaleService()
@@ -58,6 +67,7 @@ class AppState extends ChangeNotifier {
   final Set<String> checkingPortKeys = <String>{};
   final Set<String> connectingKeys = <String>{};
   final Map<String, String> connectingStage = <String, String>{};
+  final HanLinkHostServer hostServer;
 
   TailscaleStatus get status => _status;
   bool get isRefreshing => _isRefreshing;
@@ -156,16 +166,21 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 检测本机 RustDesk 直连端口（127.0.0.1:21118）是否有服务在监听。
+  /// 检测本机 HanLink 自研直连端口（默认 45900）是否在监听。
   Future<void> refreshLocalDirectStatus() async {
-    if (PlatformEnv.useMockBackend) {
+    if (hostServer.isRunning) {
       _localPortListening = true;
+      notifyListeners();
+      return;
+    }
+    if (PlatformEnv.useMockBackend) {
+      _localPortListening = false;
       notifyListeners();
       return;
     }
     final res = await tailscaleService.checkTcpPort(
       '127.0.0.1',
-      DeviceMeta.defaultDirectPort,
+      store.streamPort,
     );
     _localPortListening = res.reachable;
     notifyListeners();
@@ -376,10 +391,54 @@ class AppState extends ChangeNotifier {
 
   Future<bool> openTailscale() => tailscaleService.openTailscaleApp();
 
+  /// 开启 HanLink 自研本机被控服务：先请求屏幕录制权限，再启动 TCP 推流服务。
+  /// 成功返回 null，失败返回中文错误原因。
+  Future<String?> startHostService() async {
+    try {
+      final perm = await hostServer.backend.requestScreenPermission();
+      if (perm['granted'] != true) {
+        final msg = (perm['message'] as String?) ?? '';
+        if (msg.isNotEmpty && msg != 'ok') return msg;
+        return '未获得屏幕录制权限，请在系统设置允许 HanLink 屏幕录制后重试';
+      }
+      await hostServer.start(
+        pin: store.hostPin,
+        port: store.streamPort,
+      );
+      await refreshLocalDirectStatus();
+      notifyListeners();
+      return null;
+    } catch (e) {
+      await refreshLocalDirectStatus();
+      return e.toString().replaceFirst('Bad state: ', '');
+    }
+  }
+
+  Future<void> stopHostService() async {
+    await hostServer.stop();
+    await refreshLocalDirectStatus();
+    notifyListeners();
+  }
+
+  Future<void> updateHostSettings({int? streamPort, String? hostPin}) async {
+    final wasRunning = hostServer.isRunning;
+    await store.updateSettings(streamPort: streamPort, hostPin: hostPin);
+    if (wasRunning) {
+      await hostServer.start(pin: store.hostPin, port: store.streamPort);
+    }
+    await refreshLocalDirectStatus();
+    notifyListeners();
+  }
+
+  Future<void> regenerateHostPin() async {
+    await updateHostSettings(hostPin: DeviceStore.generatePinCode());
+  }
+
   @override
   void dispose() {
     _refreshTimer?.cancel();
     store.removeListener(_onStoreChanged);
+    hostServer.dispose();
     super.dispose();
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +8,7 @@ import '../core/app_config.dart';
 import '../models/connection_log.dart';
 import '../models/device_meta.dart';
 import '../models/tail_device.dart';
+import '../stream/protocol.dart';
 
 String keyForTailDevice(TailDevice device) {
   if (device.ipv4.isNotEmpty) return 'ts_${device.ipv4}';
@@ -28,6 +30,8 @@ class DeviceStore extends ChangeNotifier {
   String _rustdeskPath = '';
   bool _autoCopyPasswordOnAndroid = true;
   String _selfPasswordHint = '';
+  int _streamPort = HlStreamProtocol.defaultPort;
+  String _hostPin = '';
   bool _loaded = false;
 
   bool get isLoaded => _loaded;
@@ -36,6 +40,8 @@ class DeviceStore extends ChangeNotifier {
   String get rustdeskPath => _rustdeskPath;
   bool get autoCopyPasswordOnAndroid => _autoCopyPasswordOnAndroid;
   String get selfPasswordHint => _selfPasswordHint;
+  int get streamPort => _streamPort;
+  String get hostPin => _hostPin;
   Map<String, DeviceMeta> get metas =>
       Map<String, DeviceMeta>.unmodifiable(_metas);
   List<ConnectionLogEntry> get logs =>
@@ -51,6 +57,12 @@ class DeviceStore extends ChangeNotifier {
     _autoCopyPasswordOnAndroid =
         prefs.getBool('autoCopyPasswordOnAndroid') ?? true;
     _selfPasswordHint = prefs.getString('selfPasswordHint') ?? '';
+    _streamPort = prefs.getInt('streamPort') ?? HlStreamProtocol.defaultPort;
+    _hostPin = prefs.getString('hostPin') ?? '';
+    if (_hostPin.isEmpty) {
+      _hostPin = generatePinCode();
+      await prefs.setString('hostPin', _hostPin);
+    }
 
     final metasRaw = prefs.getString(_kMetasKey);
     if (metasRaw != null && metasRaw.isNotEmpty) {
@@ -120,6 +132,8 @@ class DeviceStore extends ChangeNotifier {
     String? rustdeskPath,
     bool? autoCopyPasswordOnAndroid,
     String? selfPasswordHint,
+    int? streamPort,
+    String? hostPin,
   }) async {
     if (themeMode != null) _themeMode = themeMode;
     if (autoRefreshSeconds != null) _autoRefreshSeconds = autoRefreshSeconds;
@@ -128,8 +142,17 @@ class DeviceStore extends ChangeNotifier {
       _autoCopyPasswordOnAndroid = autoCopyPasswordOnAndroid;
     }
     if (selfPasswordHint != null) _selfPasswordHint = selfPasswordHint;
+    if (streamPort != null) _streamPort = streamPort;
+    if (hostPin != null && hostPin.trim().isNotEmpty) {
+      _hostPin = hostPin.trim();
+    }
     await _persistSettings();
     notifyListeners();
+  }
+
+  static String generatePinCode() {
+    final r = math.Random.secure();
+    return (100000 + r.nextInt(900000)).toString();
   }
 
   Future<void> addConnectionLog({
@@ -184,6 +207,8 @@ class DeviceStore extends ChangeNotifier {
         'autoRefreshSeconds': _autoRefreshSeconds,
         'rustdeskPath': _rustdeskPath,
         'autoCopyPasswordOnAndroid': _autoCopyPasswordOnAndroid,
+        'streamPort': _streamPort,
+        'hostPin': _hostPin,
       },
     });
   }
@@ -219,6 +244,8 @@ class DeviceStore extends ChangeNotifier {
         rustdeskPath: rawSettings['rustdeskPath'] as String?,
         autoCopyPasswordOnAndroid:
             rawSettings['autoCopyPasswordOnAndroid'] as bool?,
+        streamPort: (rawSettings['streamPort'] as num?)?.toInt(),
+        hostPin: rawSettings['hostPin'] as String?,
       );
     }
     notifyListeners();
@@ -245,6 +272,8 @@ class DeviceStore extends ChangeNotifier {
       _autoCopyPasswordOnAndroid,
     );
     await prefs.setString('selfPasswordHint', _selfPasswordHint);
+    await prefs.setInt('streamPort', _streamPort);
+    await prefs.setString('hostPin', _hostPin);
   }
 
   Future<void> _persistLogs() async {

@@ -15,3 +15,6 @@ windows/flutter/ephemeral/
 macos/Flutter/ephemeral/
 macos/Pods/
 macos/build/
+android/
+windows/
+macos/

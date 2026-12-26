@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 import '../models/connection_log.dart';
 import '../state/app_scope.dart';
+import '../widgets/device_actions.dart';
 import '../widgets/ui_primitives.dart';
 
 class HistoryPage extends StatelessWidget {
@@ -83,12 +84,11 @@ class HistoryPage extends StatelessWidget {
                     log: logs[i],
                     timeText: _fmt(logs[i].time),
                     onReconnect: () async {
-                      final r =
-                          await appState.connectRawAddress(logs[i].address);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context)
-                            .showSnackBar(SnackBar(content: Text(r.message)));
-                      }
+                      await openHanLinkSessionForAddress(
+                        context,
+                        appState,
+                        logs[i].address,
+                      );
                     },
                   ),
                 ],

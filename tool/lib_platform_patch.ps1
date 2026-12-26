@@ -165,104 +165,25 @@ function New-HanLinkIconsIfSupported {
 function Repair-HanLinkPlatform {
     param([Parameter(Mandatory = $true)][string]$ProjectRoot)
 
-    $ktTemplate = Join-Path $ProjectRoot 'tool/platform_templates/MainActivity.kt'
-    if (-not (Test-Path -LiteralPath $ktTemplate)) { throw "Missing Kotlin template: $ktTemplate" }
-
-    $androidDir = Join-Path $ProjectRoot 'android'
-    if (Test-Path -LiteralPath $androidDir) {
-        $mainSrc = Join-Path $androidDir 'app/src/main'
-        if (Test-Path -LiteralPath $mainSrc) {
-            Get-ChildItem -Path $mainSrc -Filter 'MainActivity.kt' -Recurse -ErrorAction SilentlyContinue |
-                ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
-        }
-        $targetKt = Join-Path $androidDir 'app/src/main/kotlin/io/hanlink/hanlink/MainActivity.kt'
-        Write-Utf8NoBom -Path $targetKt -Content (Read-Utf8NoBomText -Path $ktTemplate)
-
-        $manifestPath = Join-Path $androidDir 'app/src/main/AndroidManifest.xml'
-        if (Test-Path -LiteralPath $manifestPath) {
-            $xml = Read-Utf8NoBomText -Path $manifestPath
-            $xml = Add-ManifestPermissionIfMissing -XmlText $xml -PermissionName 'android.permission.INTERNET'
-            $xml = Add-ManifestPermissionIfMissing -XmlText $xml -PermissionName 'android.permission.ACCESS_NETWORK_STATE'
-            $xml = Set-ApplicationAttribute -XmlText $xml -AttrName 'android:label' -AttrValue 'HanLink'
-            $xml = Set-ApplicationAttribute -XmlText $xml -AttrName 'android:usesCleartextTraffic' -AttrValue 'true'
-            if (-not $xml.Contains('<queries>')) {
-                $lines = @(
-                    '    <queries>',
-                    '        <package android:name="com.carriez.flutter_hbb" />',
-                    '        <package android:name="com.tailscale.ipn" />',
-                    '        <intent>',
-                    '            <action android:name="android.intent.action.VIEW" />',
-                    '            <data android:scheme="rustdesk" />',
-                    '        </intent>',
-                    '        <intent>',
-                    '            <action android:name="android.intent.action.VIEW" />',
-                    '            <data android:scheme="https" />',
-                    '        </intent>',
-                    '    </queries>',
-                    '',
-                    ''
-                )
-                $closeIdx = $xml.LastIndexOf('</manifest>')
-                if ($closeIdx -lt 0) { throw "AndroidManifest.xml missing </manifest>" }
-                $xml = $xml.Insert($closeIdx, ($lines -join "`n"))
-            }
-            Write-Utf8NoBom -Path $manifestPath -Content $xml
-        }
+    $dartScript = Join-Path $ProjectRoot 'tool/patch_platforms.dart'
+    if (-not (Test-Path -LiteralPath $dartScript)) { throw "Missing patch script: $dartScript" }
+    $dartExe = $null
+    $flutterCmd = Get-Command flutter.bat -ErrorAction SilentlyContinue
+    if (-not $flutterCmd) { $flutterCmd = Get-Command flutter -ErrorAction SilentlyContinue }
+    if ($flutterCmd) {
+        $binDir = Split-Path -Parent $flutterCmd.Source
+        $candidateExe = Join-Path $binDir 'cache/dart-sdk/bin/dart.exe'
+        if (Test-Path -LiteralPath $candidateExe) { $dartExe = $candidateExe }
+        $candidateBat = Join-Path $binDir 'dart.bat'
+        if (-not $dartExe -and (Test-Path -LiteralPath $candidateBat)) { $dartExe = $candidateBat }
     }
-
-    $winDir = Join-Path $ProjectRoot 'windows'
-    if (Test-Path -LiteralPath $winDir) {
-        $cpp = Join-Path $winDir 'runner/main.cpp'
-        if (Test-Path -LiteralPath $cpp) {
-            $txt = (Read-Utf8NoBomText -Path $cpp).Replace('L"hanlink"', 'L"HanLink"')
-            Write-Utf8NoBom -Path $cpp -Content $txt
-        }
-        $cmake = Join-Path $winDir 'CMakeLists.txt'
-        if (Test-Path -LiteralPath $cmake) {
-            $ct = (Read-Utf8NoBomText -Path $cmake) -replace 'set\(BINARY_NAME\s+"hanlink"\)', 'set(BINARY_NAME "HanLink")'
-            Write-Utf8NoBom -Path $cmake -Content $ct
-        }
+    if (-not $dartExe) {
+        $d = Get-Command dart.exe -ErrorAction SilentlyContinue
+        if ($d) { $dartExe = $d.Source }
     }
-
-    $macDir = Join-Path $ProjectRoot 'macos'
-    if (Test-Path -LiteralPath $macDir) {
-        $xc = Join-Path $macDir 'Runner/Configs/AppInfo.xcconfig'
-        if (Test-Path -LiteralPath $xc) {
-            $t = (Read-Utf8NoBomText -Path $xc) -replace '(?m)^PRODUCT_NAME\s*=.*$', 'PRODUCT_NAME = HanLink'
-            Write-Utf8NoBom -Path $xc -Content $t
-        }
-        foreach ($name in @('DebugProfile.entitlements', 'Release.entitlements')) {
-            $entPath = Join-Path (Join-Path $macDir 'Runner') $name
-            if (Test-Path -LiteralPath $entPath) {
-                $ent = Read-Utf8NoBomText -Path $entPath
-                $ent = Set-PlistKeyBool -PlistText $ent -Key 'com.apple.security.app-sandbox' -Value 'false'
-                $ent = Set-PlistKeyBool -PlistText $ent -Key 'com.apple.security.network.client' -Value 'true'
-                Write-Utf8NoBom -Path $entPath -Content $ent
-            }
-        }
-        $plistPath = Join-Path $macDir 'Runner/Info.plist'
-        if (Test-Path -LiteralPath $plistPath) {
-            $plist = Read-Utf8NoBomText -Path $plistPath
-            if (-not $plist.Contains('NSAppTransportSecurity')) {
-                $atsLines = @(
-                    '',
-                    '    <key>NSAppTransportSecurity</key>',
-                    '    <dict>',
-                    '        <key>NSAllowsArbitraryLoads</key>',
-                    '        <true/>',
-                    '        <key>NSAllowsLocalNetworking</key>',
-                    '        <true/>',
-                    '    </dict>',
-                    '',
-                    ''
-                )
-                $idx = $plist.LastIndexOf('</dict>')
-                if ($idx -lt 0) { throw "Info.plist missing </dict>" }
-                $plist = $plist.Insert($idx, ($atsLines -join "`n"))
-                Write-Utf8NoBom -Path $plistPath -Content $plist
-            }
-        }
-    }
-
+    if (-not $dartExe) { throw 'dart executable not found to run patch_platforms.dart' }
+    & $dartExe $dartScript $ProjectRoot
+    if ($LASTEXITCODE -ne 0) { throw "patch_platforms.dart failed with exit code $LASTEXITCODE" }
     New-HanLinkIconsIfSupported -ProjectRoot $ProjectRoot
+    return
 }

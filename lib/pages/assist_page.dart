@@ -5,6 +5,7 @@ import '../core/theme.dart';
 import '../models/connection_log.dart';
 import '../state/app_scope.dart';
 import '../state/app_state.dart';
+import '../widgets/device_actions.dart';
 import '../widgets/ui_primitives.dart';
 
 class AssistPage extends StatefulWidget {
@@ -17,7 +18,8 @@ class AssistPage extends StatefulWidget {
 class _AssistPageState extends State<AssistPage> {
   final TextEditingController _inputCtrl = TextEditingController();
   bool _connecting = false;
-  bool _obscureLocalPwd = true;
+  bool _togglingHost = false;
+  bool _obscurePin = true;
 
   @override
   void dispose() {
@@ -28,44 +30,81 @@ class _AssistPageState extends State<AssistPage> {
   Future<void> _connect(AppState appState) async {
     if (_connecting) return;
     setState(() => _connecting = true);
-    final messenger = ScaffoldMessenger.of(context);
     try {
-      final res = await appState.connectRawAddress(_inputCtrl.text);
-      messenger.showSnackBar(SnackBar(
-          content: Text(res.message), duration: const Duration(seconds: 4)));
+      await openHanLinkSessionForAddress(
+        context,
+        appState,
+        _inputCtrl.text,
+      );
+      if (mounted) setState(() {});
     } finally {
       if (mounted) setState(() => _connecting = false);
     }
   }
 
-  Future<void> _editLocalPassword(AppState appState) async {
-    final ctrl = TextEditingController(text: appState.store.selfPasswordHint);
+  Future<void> _toggleHost(AppState appState) async {
+    if (_togglingHost) return;
+    setState(() => _togglingHost = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      if (appState.hostServer.isRunning) {
+        await appState.stopHostService();
+        messenger.showSnackBar(
+          const SnackBar(content: Text('本机被控服务已停止')),
+        );
+      } else {
+        final err = await appState.startHostService();
+        if (err != null) {
+          messenger.showSnackBar(
+            SnackBar(content: Text(err), duration: const Duration(seconds: 5)),
+          );
+        } else {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                '本机被控已开启（端口 ${appState.store.streamPort}），伙伴可输入内网 IP 直接连入',
+              ),
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _togglingHost = false);
+    }
+  }
+
+  Future<void> _editPin(AppState appState) async {
+    final ctrl = TextEditingController(text: appState.store.hostPin);
     final val = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('本机固定密码备忘'),
+        title: const Text('设置本机连接验证码'),
         content: SizedBox(
-          width: 360,
+          width: 340,
           child: TextField(
             controller: ctrl,
+            maxLength: 12,
             decoration: const InputDecoration(
-              hintText: '填入本机 RustDesk 的固定密码（仅本地备忘）',
+              hintText: '4~12 位数字或字母，伙伴连接本机时需输入',
             ),
           ),
         ),
         actions: <Widget>[
           TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('取消')),
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(ctrl.text),
-              child: const Text('保存')),
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('保存'),
+          ),
         ],
       ),
     );
     ctrl.dispose();
-    if (val != null) {
-      await appState.store.updateSettings(selfPasswordHint: val);
+    if (val != null && val.trim().isNotEmpty) {
+      await appState.updateHostSettings(hostPin: val.trim());
     }
   }
 
@@ -81,9 +120,6 @@ class _AssistPageState extends State<AssistPage> {
   Widget build(BuildContext context) {
     final appState = AppScope.of(context);
     final p = AppPalette.of(context);
-    final status = appState.status;
-    final selfIp =
-        status.self?.ipv4 ?? (PlatformEnv.isWeb ? '100.64.0.8' : '未获取');
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -96,23 +132,34 @@ class _AssistPageState extends State<AssistPage> {
           return ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(
-                narrow ? 14 : 24, narrow ? 16 : 22, narrow ? 14 : 24, 32),
+              narrow ? 14 : 24,
+              narrow ? 16 : 22,
+              narrow ? 14 : 24,
+              32,
+            ),
             children: <Widget>[
-              Text('远程协助',
-                  style: TextStyle(
-                      fontSize: narrow ? 20 : 22,
-                      fontWeight: FontWeight.w800,
-                      color: p.textMain)),
+              Text(
+                '远程协助',
+                style: TextStyle(
+                  fontSize: narrow ? 20 : 22,
+                  fontWeight: FontWeight.w800,
+                  color: p.textMain,
+                ),
+              ),
               const SizedBox(height: 5),
-              Text('输入伙伴设备的内网 IP 即可直连，也可把本机信息发给伙伴让对方连入',
-                  style: TextStyle(fontSize: 13, color: p.textSub)),
+              Text(
+                'HanLink 自研内嵌画面直连：画面直接显示在 HanLink 窗口内，无需安装 RustDesk',
+                style: TextStyle(fontSize: 13, color: p.textSub),
+              ),
               const SizedBox(height: 20),
               if (narrow)
-                Column(children: <Widget>[
-                  _buildConnectCard(appState, p),
-                  const SizedBox(height: 16),
-                  _buildSelfInfoCard(appState, p, selfIp),
-                ])
+                Column(
+                  children: <Widget>[
+                    _buildConnectCard(appState, p),
+                    const SizedBox(height: 16),
+                    _buildSelfInfoCard(appState, p),
+                  ],
+                )
               else
                 IntrinsicHeight(
                   child: Row(
@@ -121,19 +168,23 @@ class _AssistPageState extends State<AssistPage> {
                       Expanded(flex: 7, child: _buildConnectCard(appState, p)),
                       const SizedBox(width: 18),
                       Expanded(
-                          flex: 5,
-                          child: _buildSelfInfoCard(appState, p, selfIp)),
+                        flex: 6,
+                        child: _buildSelfInfoCard(appState, p),
+                      ),
                     ],
                   ),
                 ),
               const SizedBox(height: 24),
               Row(
                 children: <Widget>[
-                  Text('最近连接历史',
-                      style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: p.textMain)),
+                  Text(
+                    '最近连接历史',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: p.textMain,
+                    ),
+                  ),
                   const Spacer(),
                   TextButton(
                     onPressed: () => appState.selectSection('history'),
@@ -143,7 +194,7 @@ class _AssistPageState extends State<AssistPage> {
               ),
               const SizedBox(height: 10),
               if (appState.connectionLogs.isEmpty)
-                EmptyStatePanel(
+                const EmptyStatePanel(
                   icon: Icons.history_rounded,
                   title: '暂无连接历史',
                   description: '连接过的设备会自动出现在这里，方便下次一键重连。',
@@ -161,8 +212,9 @@ class _AssistPageState extends State<AssistPage> {
                       children: <Widget>[
                         for (final log in appState.connectionLogs.take(6))
                           SizedBox(
-                              width: cw,
-                              child: _buildHistoryCard(appState, p, log)),
+                            width: cw,
+                            child: _buildHistoryCard(appState, p, log),
+                          ),
                       ],
                     );
                   },
@@ -188,25 +240,30 @@ class _AssistPageState extends State<AssistPage> {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                    color: p.primarySoft,
-                    borderRadius: BorderRadius.circular(11)),
+                  color: p.primarySoft,
+                  borderRadius: BorderRadius.circular(11),
+                ),
                 child: Icon(Icons.screen_share_outlined,
                     color: p.primary, size: 21),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Text('连接伙伴设备',
-                    style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: p.textMain)),
+                child: Text(
+                  '连接伙伴设备',
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: p.textMain),
+                ),
               ),
             ],
           ),
           const SizedBox(height: 20),
-          Text('伙伴内网 IP / 设备名称',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w500, color: p.textSub)),
+          Text(
+            '伙伴内网 IP / 设备名称',
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w500, color: p.textSub),
+          ),
           const SizedBox(height: 8),
           TextField(
             controller: _inputCtrl,
@@ -216,7 +273,7 @@ class _AssistPageState extends State<AssistPage> {
             onSubmitted: (_) => _connect(appState),
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
-              hintText: '例如 100.64.1.20（也可填名称或 IP:端口）',
+              hintText: '例如 100.64.1.20（可写 IP:端口 自定义端口）',
               prefixIcon: const Icon(Icons.tag_rounded, size: 20),
               contentPadding:
                   const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
@@ -242,19 +299,21 @@ class _AssistPageState extends State<AssistPage> {
                       width: 20,
                       height: 20,
                       child: CircularProgressIndicator(
-                          strokeWidth: 2.2, color: Colors.white))
-                  : const Text('连  接',
-                      style: TextStyle(fontSize: 15, letterSpacing: 2)),
+                          strokeWidth: 2.2, color: Colors.white),
+                    )
+                  : const Text('连  接（内嵌桌面）',
+                      style: TextStyle(fontSize: 15, letterSpacing: 1.5)),
             ),
           ),
           const SizedBox(height: 14),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Icon(Icons.shield_outlined, size: 15, color: p.textMuted),
-              const SizedBox(width: 5),
+              Icon(Icons.verified_user_outlined, size: 15, color: p.primary),
+              const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '基于 Tailscale 内网直连（默认端口 21118），不经过公共远控服务器',
+                  '自研 HLK1 直连协议 · 默认端口 45900 · 画面在 HanLink 内嵌渲染',
                   style: TextStyle(fontSize: 11.5, color: p.textMuted),
                 ),
               ),
@@ -265,150 +324,207 @@ class _AssistPageState extends State<AssistPage> {
     );
   }
 
-  Widget _buildSelfInfoCard(AppState appState, AppPalette p, String selfIp) {
-    final listening = appState.localPortListening;
-    final pwd = appState.store.selfPasswordHint;
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: p.cardDecoration(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text('本机被控信息',
-              style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: p.textMain)),
-          const SizedBox(height: 4),
-          Text('伙伴在自己设备上输入这些信息即可连入本机',
-              style: TextStyle(fontSize: 12, color: p.textSub)),
-          const SizedBox(height: 16),
-          _kvRow(
-            p,
-            label: '本机内网 IP',
-            child: Expanded(
-              child: Text(selfIp,
-                  style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: p.primary)),
-            ),
-          ),
-          const SizedBox(height: 12),
-          _kvRow(
-            p,
-            label: '被控直连状态',
-            child: Expanded(
-              child: Row(
-                children: <Widget>[
-                  Flexible(
-                    child: StatusPill(
-                      text: listening == null
-                          ? '检测中…'
-                          : (listening ? '端口 21118 已就绪' : '直连端口未监听'),
-                      color: listening == false
-                          ? AppColors.amber
-                          : AppColors.green,
-                      backgroundColor: listening == false
-                          ? const Color(0xFFFFF4E5)
-                          : p.greenSoft,
-                      showDot: true,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '重新检测',
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 28, minHeight: 28),
-                    onPressed: appState.refreshLocalDirectStatus,
-                    icon: Icon(Icons.refresh, size: 16, color: p.textMuted),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          _kvRow(
-            p,
-            label: '固定密码备忘',
-            child: Expanded(
-              child: Row(
+  Widget _buildSelfInfoCard(AppState appState, AppPalette p) {
+    return AnimatedBuilder(
+      animation: appState.hostServer,
+      builder: (context, _) {
+        final host = appState.hostServer;
+        final running = host.isRunning;
+        final pin = appState.store.hostPin;
+        final streamPort = appState.store.streamPort;
+        final selfIp = appState.status.self?.ipv4 ??
+            (PlatformEnv.isWeb ? '100.64.0.8' : '未获取');
+
+        return Container(
+          padding: const EdgeInsets.all(22),
+          decoration: p.cardDecoration(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Row(
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      pwd.isEmpty
-                          ? '未填写'
-                          : (_obscureLocalPwd
-                              ? List<String>.filled(pwd.length, '•').join()
-                              : pwd),
+                      '本机被控信息',
                       style: TextStyle(
-                          fontSize: 13,
-                          color: pwd.isEmpty ? p.textMuted : p.textMain),
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: p.textMain),
                     ),
                   ),
-                  if (pwd.isNotEmpty)
-                    GestureDetector(
-                      onTap: () =>
-                          setState(() => _obscureLocalPwd = !_obscureLocalPwd),
-                      child: Icon(
-                          _obscureLocalPwd
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                          size: 17,
-                          color: p.textMuted),
-                    ),
-                  const SizedBox(width: 8),
-                  InkWell(
-                    onTap: () => _editLocalPassword(appState),
-                    child: Text('设置',
-                        style: TextStyle(
-                            fontSize: 12.5,
-                            color: p.primary,
-                            fontWeight: FontWeight.w600)),
+                  StatusPill(
+                    text: running
+                        ? (host.activeClients > 0
+                            ? '被控中 · ${host.activeClients}台'
+                            : '服务运行中')
+                        : '未开启',
+                    color: running ? AppColors.green : AppColors.amber,
+                    backgroundColor:
+                        running ? p.greenSoft : const Color(0xFFFFF4E5),
+                    showDot: true,
                   ),
                 ],
               ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    final text = StringBuffer('我的内网直连地址：$selfIp\n');
-                    if (pwd.isNotEmpty) text.write('密码：$pwd');
-                    final messenger = ScaffoldMessenger.of(context);
-                    await appState.tailscaleService.copyText(text.toString());
-                    messenger.showSnackBar(
-                        const SnackBar(content: Text('本机连接信息已复制，可直接粘贴发送')));
-                  },
-                  icon: const Icon(Icons.copy_rounded, size: 16),
-                  label: const Text('复制信息'),
+              const SizedBox(height: 4),
+              Text(
+                '开启后把内网 IP 与验证码发给伙伴即可被远控',
+                style: TextStyle(fontSize: 12, color: p.textSub),
+              ),
+              const SizedBox(height: 16),
+              _kvRow(
+                p,
+                label: '本机直连地址',
+                child: Expanded(
+                  child: Text(
+                    '$selfIp:$streamPort',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: p.primary),
+                  ),
                 ),
               ),
+              const SizedBox(height: 12),
+              _kvRow(
+                p,
+                label: '连接验证码',
+                child: Expanded(
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          _obscurePin
+                              ? List<String>.filled(pin.length, '•').join()
+                              : pin,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: p.textMain,
+                            letterSpacing: _obscurePin ? 1.5 : 1,
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => setState(() => _obscurePin = !_obscurePin),
+                        child: Icon(
+                          _obscurePin
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 17,
+                          color: p.textMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      InkWell(
+                        onTap: () => appState.regenerateHostPin(),
+                        child: Text(
+                          '随机',
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              color: p.primary,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      InkWell(
+                        onTap: () => _editPin(appState),
+                        child: Text(
+                          '修改',
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              color: p.primary,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                height: 42,
+                child: FilledButton.icon(
+                  onPressed: _togglingHost ? null : () => _toggleHost(appState),
+                  icon: _togglingHost
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
+                        )
+                      : Icon(
+                          running
+                              ? Icons.stop_circle_outlined
+                              : Icons.play_circle_outline,
+                          size: 18),
+                  label: Text(running ? '停止本机被控服务' : '开启本机被控（自研内嵌）'),
+                  style: running
+                      ? FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFE11D48),
+                          foregroundColor: Colors.white,
+                        )
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final text = '内网直连：$selfIp:$streamPort\n连接验证码：$pin';
+                        final messenger = ScaffoldMessenger.of(context);
+                        await appState.tailscaleService.copyText(text);
+                        messenger.showSnackBar(
+                          const SnackBar(content: Text('连接信息已复制，可直接发送给伙伴')),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label:
+                          const Text('复制信息', style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ),
+                  if (PlatformEnv.isAndroid || PlatformEnv.isMacOS) ...<Widget>[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          if (PlatformEnv.isAndroid) {
+                            appState.hostServer.backend
+                                .openAccessibilitySettings();
+                          } else {
+                            appState.hostServer.backend.openScreenSettings();
+                          }
+                        },
+                        icon: const Icon(Icons.settings_accessibility_outlined,
+                            size: 15),
+                        label: Text(
+                          PlatformEnv.isAndroid ? '控制权限' : '屏幕权限',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (PlatformEnv.isAndroid && running) ...<Widget>[
+                const SizedBox(height: 10),
+                Text(
+                  '安卓被控：屏幕录制开启后即可观看；若需鼠标触控操作，请点上方「控制权限」开启 HanLink 无障碍服务',
+                  style:
+                      TextStyle(fontSize: 11, color: p.textMuted, height: 1.4),
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () async {
-                final messenger = ScaffoldMessenger.of(context);
-                final res = await appState.tailscaleService
-                    .enableLocalDirectAccess(21118);
-                messenger.showSnackBar(SnackBar(
-                    content: Text(res.message),
-                    duration: const Duration(seconds: 6)));
-              },
-              icon: const Icon(Icons.settings_suggest_outlined, size: 16),
-              label: const Text('一键开启本机直连', style: TextStyle(fontSize: 12.5)),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -417,11 +533,11 @@ class _AssistPageState extends State<AssistPage> {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: <Widget>[
         SizedBox(
-          width: 88,
+          width: 82,
           child:
               Text(label, style: TextStyle(fontSize: 12.5, color: p.textSub)),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         child,
       ],
     );
@@ -442,7 +558,9 @@ class _AssistPageState extends State<AssistPage> {
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-                color: p.primarySoft, borderRadius: BorderRadius.circular(9)),
+              color: p.primarySoft,
+              borderRadius: BorderRadius.circular(9),
+            ),
             child: Icon(Icons.history_rounded, size: 18, color: p.primary),
           ),
           const SizedBox(width: 10),
@@ -450,18 +568,22 @@ class _AssistPageState extends State<AssistPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(log.name.isEmpty ? log.address : log.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: p.textMain)),
+                Text(
+                  log.name.isEmpty ? log.address : log.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: p.textMain),
+                ),
                 const SizedBox(height: 2),
-                Text('${log.address} · ${_relTime(log.time)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: p.textMuted)),
+                Text(
+                  '${log.address} · ${_relTime(log.time)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: p.textMuted),
+                ),
               ],
             ),
           ),
@@ -469,9 +591,8 @@ class _AssistPageState extends State<AssistPage> {
             onPressed: _connecting
                 ? null
                 : () async {
-                    final messenger = ScaffoldMessenger.of(context);
-                    final r = await appState.connectRawAddress(log.address);
-                    messenger.showSnackBar(SnackBar(content: Text(r.message)));
+                    await openHanLinkSessionForAddress(
+                        context, appState, log.address);
                   },
             style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8)),

@@ -7,6 +7,10 @@ analyzer:
   exclude:
     - build/**
     - web/**
+    - tools/**
+    - android/**
+    - windows/**
+    - macos/**
 
 linter:
   rules:

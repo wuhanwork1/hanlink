@@ -20,7 +20,7 @@ jobs:
             label: Windows
             kind: windows
             platforms_arg: android,windows
-          - os: macos-latest
+          - os: macos-15-intel
             label: macOS
             kind: macos
             platforms_arg: android,macos
@@ -115,7 +115,7 @@ jobs:
             exit 1
           fi
           ARCH=$(uname -m)
-          ditto -c -k --keepParent "$APP_PATH" "$PROJ/release-dist/hanlink-macos-${ARCH}.zip"
+          ditto -c -k --keepParent "$APP_PATH" "$PROJ/release-dist/hanlink-macos-universal.zip"
 
       - name: 编译 Android APK（按架构分包）
         if: matrix.kind == 'android'
@@ -170,7 +170,7 @@ jobs:
 
             - **安卓手机**：下载 `hanlink-android-arm64-v8a.apk`（现代手机首选，直接安装，无需解压）。
             - **Windows 电脑**：下载 `hanlink-windows-x64.zip`，完整解压后双击 `HanLink.exe`（不要单独拖出 exe）。
-            - **Mac 电脑**：下载 `hanlink-macos-*.zip`，解压后首次右键「打开」。若提示已损坏，在终端运行 `xattr -cr ~/Downloads/HanLink.app`。
+            - **Mac 电脑**：下载 `hanlink-macos-universal.zip`，解压后首次右键「打开」。若提示已损坏，在终端运行 `xattr -cr ~/Downloads/HanLink.app`。
 
             使用前请确保两端已安装并连接 Tailscale，被控端已安装 RustDesk 并开启「启用直接 IP 访问」（默认端口 21118）。
           files: dist/*

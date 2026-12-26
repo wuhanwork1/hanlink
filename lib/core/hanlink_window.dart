@@ -58,6 +58,17 @@ class HanLinkWindow {
     } catch (_) {}
   }
 
+  static Future<bool> toggleFullScreen() async {
+    if (!PlatformEnv.canControlWindow) return false;
+    try {
+      final cur = await windowManager.isFullScreen();
+      await windowManager.setFullScreen(!cur);
+      return !cur;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> startDragging() async {
     if (!PlatformEnv.canControlWindow) return;
     try {
