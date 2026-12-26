@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import androidx.activity.result.contract.ActivityResultContracts
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -27,14 +26,16 @@ class MainActivity : FlutterActivity() {
 
     private var pendingPermissionResult: MethodChannel.Result? = null
 
-    private val projectionLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { activityResult ->
+    private val requestProjectionCode = 45910
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != requestProjectionCode) return
         try {
-            val data = activityResult.data
-            val granted = activityResult.resultCode == Activity.RESULT_OK && data != null
-            if (granted) {
-                HanLinkCaptureService.lastResultCode = activityResult.resultCode
+            val granted = resultCode == Activity.RESULT_OK && data != null
+            if (granted && data != null) {
+                HanLinkCaptureService.lastResultCode = resultCode
                 HanLinkCaptureService.lastResultData = data
             }
             val pending = pendingPermissionResult
@@ -255,6 +256,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun requestScreenPermission(result: MethodChannel.Result) {
         val previous = pendingPermissionResult
         pendingPermissionResult = null
@@ -269,7 +271,7 @@ class MainActivity : FlutterActivity() {
                 getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val intent = projectionManager.createScreenCaptureIntent()
             pendingPermissionResult = result
-            projectionLauncher.launch(intent)
+            startActivityForResult(intent, requestProjectionCode)
         } catch (e: Exception) {
             if (pendingPermissionResult === result) {
                 pendingPermissionResult = null
