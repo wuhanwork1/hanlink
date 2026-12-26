@@ -152,7 +152,7 @@ jobs:
       - name: 下载全部平台产物到同一目录
         uses: actions/download-artifact@v4
         with:
-          pattern: *-package
+          pattern: '*-package'
           merge-multiple: true
           path: dist
 
@@ -164,7 +164,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('hanlink-build-{0}', github.run_number) }}
-          name: HanLink 安装包（构建 #${{ github.run_number }}）
+          name: "HanLink 安装包（构建 #${{ github.run_number }}）"
           body: |
             ## HanLink 安装包下载
 
