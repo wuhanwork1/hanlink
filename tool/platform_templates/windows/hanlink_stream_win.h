@@ -352,7 +352,6 @@ inline bool CaptureJpegFrame(int quality, int32_t& outW, int32_t& outH,
       (void)propBag->Write(1, &option, &value);
     }
     const HRESULT initHr = frame->Initialize(propBag);
-    (void)frame->SetProperties(1, &option, &value);
     VariantClear(&value);
 
     if (FAILED(initHr)) {

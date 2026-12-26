@@ -112,9 +112,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       const SizedBox(height: 10),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('连接时自动复制密码到剪贴板',
+                        title: const Text('兼容模式自动复制密码到剪贴板',
                             style: TextStyle(fontSize: 14)),
-                        subtitle: const Text('安卓端跳转到 RustDesk 后粘贴即可登录'),
+                        subtitle: const Text('仅旧版兼容跳转 RustDesk 时使用；自研内嵌直连无需此项'),
                         value: store.autoCopyPasswordOnAndroid,
                         onChanged: (v) =>
                             store.updateSettings(autoCopyPasswordOnAndroid: v),
@@ -125,8 +125,11 @@ class _SettingsPageState extends State<SettingsPage> {
                 const SizedBox(height: 14),
                 _section(
                   p,
-                  title: 'RustDesk 客户端',
+                  title: '旧版兼容（可选 RustDesk 客户端）',
                   children: <Widget>[
+                    Text('自研内嵌直连不需要安装 RustDesk，以下仅留给旧版兼容场景。',
+                        style: TextStyle(fontSize: 12, color: p.textSub)),
+                    const SizedBox(height: 10),
                     if (PlatformEnv.isDesktopNative) ...<Widget>[
                       TextField(
                         controller: _pathCtrl,
@@ -241,14 +244,14 @@ class _SettingsPageState extends State<SettingsPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              Text('HanLink v1.0.0',
+                              Text('HanLink v2.0.0（自研内嵌版）',
                                   style: TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w700,
                                       color: p.textMain)),
                               const SizedBox(height: 4),
                               Text(
-                                  '融合 Tailscale 安全组网与 RustDesk 开源远控内核的内网远程控制台。\n更快、更稳定、更简单。',
+                                  'HanLink 自研 HLK1 画面推流与内嵌渲染引擎 · 基于 Tailscale 内网直连。\n画面在 HanLink 窗口内直接呈现，无需第三方远控内核。',
                                   style: TextStyle(
                                       fontSize: 12,
                                       height: 1.45,

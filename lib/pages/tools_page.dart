@@ -16,7 +16,7 @@ class ToolsPage extends StatefulWidget {
 class _ToolsPageState extends State<ToolsPage> {
   final TextEditingController _ipCtrl =
       TextEditingController(text: '100.64.0.11');
-  final TextEditingController _portCtrl = TextEditingController(text: '21118');
+  final TextEditingController _portCtrl = TextEditingController(text: '45900');
   String _diagResult = '';
   bool _diagBusy = false;
 
@@ -32,7 +32,7 @@ class _ToolsPageState extends State<ToolsPage> {
       _diagBusy = true;
       _diagResult = '正在测试端口连通性…';
     });
-    final port = int.tryParse(_portCtrl.text.trim()) ?? 21118;
+    final port = int.tryParse(_portCtrl.text.trim()) ?? 45900;
     final r =
         await appState.tailscaleService.checkTcpPort(_ipCtrl.text.trim(), port);
     if (mounted) {
@@ -193,9 +193,9 @@ class _ToolsPageState extends State<ToolsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          _toolTitle(p, Icons.settings_suggest_rounded, '被控端配置助手'),
+          _toolTitle(p, Icons.settings_suggest_rounded, '本机被控入口与兼容工具'),
           const SizedBox(height: 10),
-          Text('在被控电脑上开启 RustDesk 的「直接 IP 访问」（默认端口 21118），并建议设置固定密码。',
+          Text('自研内嵌版无需配置脚本：请直接在「远程协助」页开启本机被控（端口 45900）。下方按钮仅用于旧版兼容直连。',
               style: TextStyle(fontSize: 12.5, height: 1.5, color: p.textSub)),
           const SizedBox(height: 12),
           Wrap(
@@ -211,7 +211,7 @@ class _ToolsPageState extends State<ToolsPage> {
                       content: Text(r.message),
                       duration: const Duration(seconds: 6)));
                 },
-                child: const Text('一键开启本机直连'),
+                child: const Text('开启旧版兼容直连'),
               ),
               OutlinedButton.icon(
                 onPressed: () async {

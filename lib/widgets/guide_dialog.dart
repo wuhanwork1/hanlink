@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
-import '../services/rustdesk_service.dart';
 import '../state/app_scope.dart';
 import 'ui_primitives.dart';
 
@@ -18,7 +17,7 @@ class _GuideDialog extends StatelessWidget {
     final appState = AppScope.of(context);
     return AppDialogFrame(
       title: '三步跑通远程直连',
-      subtitle: 'Tailscale 负责内网互联 · RustDesk 负责桌面控制 · 无需服务器',
+      subtitle: 'Tailscale 内网互联 + HanLink 自研内嵌画面 · 无需任何第三方远控',
       maxWidth: 640,
       actions: <Widget>[
         OutlinedButton.icon(
@@ -28,10 +27,12 @@ class _GuideDialog extends StatelessWidget {
           label: const Text('下载 Tailscale'),
         ),
         OutlinedButton.icon(
-          onPressed: () => appState.tailscaleService
-              .openExternalUrl(RustDeskService.downloadUrl),
-          icon: const Icon(Icons.download, size: 16),
-          label: const Text('下载 RustDesk'),
+          onPressed: () {
+            Navigator.of(context).pop();
+            appState.selectSection('assist');
+          },
+          icon: const Icon(Icons.shield_outlined, size: 16),
+          label: const Text('本机被控开关'),
         ),
         FilledButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -50,11 +51,11 @@ class _GuideDialog extends StatelessWidget {
           SizedBox(height: 12),
           _StepCard(
             number: '2',
-            title: '被控电脑开启「启用直接 IP 访问」',
+            title: '在被控设备开启「HanLink 本机被控」',
             lines: <String>[
-              'Windows：安装 RustDesk 后点主界面「安装/启动服务」，然后 设置 → 安全 → 点「解锁」 → 勾选「启用直接 IP 访问」（端口默认 21118）。',
-              'macOS：系统设置 → 隐私与安全性 中授予 RustDesk「屏幕录制」和「辅助功能」，重启 RustDesk 后同样在 设置 → 安全 开启直接 IP 访问。',
-              '建议在同一安全页设置一个 8 位以上的固定密码（方便无人值守直连）。',
+              '打开 HanLink「远程协助」页，点右侧「开启本机被控（自研内嵌）」，系统弹屏幕录制授权时点允许。',
+              'Windows 若弹防火墙提示请点「允许访问」；Mac 在系统设置「隐私与安全性」允许「屏幕录制」（观看）与「辅助功能」（控制）。',
+              '安卓手机被控点「开启本机被控」允许录屏即可观看；需鼠标操控手机再开启页面上的「控制权限」。',
             ],
           ),
           SizedBox(height: 12),
@@ -62,8 +63,8 @@ class _GuideDialog extends StatelessWidget {
             number: '3',
             title: '在 HanLink 点「连接」或「进入桌面」',
             lines: <String>[
-              '「我的设备」会自动列出同一内网下的电脑，点设备卡片上的「连接」即可自动调起本机 RustDesk 直连对方 100.x IP。',
-              '提前在设备详情里填好固定密码，桌面端 RustDesk 1.4+ 可免输密码直达桌面；安卓端会自动复制密码方便粘贴。',
+              '「我的设备」自动列出内网设备，点「连接 / 进入桌面」即可直接在 HanLink 窗口内看到对方画面（默认适应窗口）。',
+              '也可在「远程协助」输入对方 100.x IP 点连接；如提示验证码，输入对方「本机被控信息」上显示的 6 位验证码。',
             ],
           ),
         ],
