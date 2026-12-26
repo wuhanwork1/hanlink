@@ -1,0 +1,177 @@
+name: Build HanLink
+
+'on':
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: 编译 ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+            kind: windows
+            platforms_arg: android,windows
+          - os: macos-latest
+            label: macOS
+            kind: macos
+            platforms_arg: android,macos
+          - os: ubuntu-latest
+            label: Android
+            kind: android
+            platforms_arg: android
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 自动定位 Flutter 项目目录
+        id: proj
+        shell: bash
+        run: |
+          if [ -f "pubspec.yaml" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f "hanlink/pubspec.yaml" ]; then
+            echo "dir=hanlink" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::未找到 pubspec.yaml，请上传解压后工程内容。"
+            exit 1
+          fi
+
+      - name: 安装 Flutter SDK (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 配置 Java 17（仅 Android 打包需要）
+        if: matrix.kind == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 生成并修补平台工程（Windows）
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File "${{ steps.proj.outputs.dir }}/tool/prepare_platforms.ps1" -Platforms "${{ matrix.platforms_arg }}" -SkipPubGet
+
+      - name: 生成并修补平台工程（macOS / Linux）
+        if: matrix.kind != 'windows'
+        shell: bash
+        run: bash "${{ steps.proj.outputs.dir }}/tool/prepare_platforms.sh" --platforms "${{ matrix.platforms_arg }}" --skip-pub-get
+
+      - name: 拉取依赖与静态检查
+        shell: bash
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: 运行测试（不阻断打包）
+        shell: bash
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: flutter test
+        continue-on-error: true
+
+      - name: 编译 Windows 桌面版
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: flutter build windows --release
+
+      - name: 打包 Windows 压缩包
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          $proj = "${{ steps.proj.outputs.dir }}"
+          New-Item -ItemType Directory -Force -Path "$proj/release-dist" | Out-Null
+          Compress-Archive -Path "$proj/build/windows/x64/runner/Release/*" -DestinationPath "$proj/release-dist/hanlink-windows-x64.zip" -Force
+
+      - name: 编译 macOS 桌面版
+        if: matrix.kind == 'macos'
+        shell: bash
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: flutter build macos --release
+
+      - name: 打包 macOS .app（使用 ditto 保留符号链接与权限）
+        if: matrix.kind == 'macos'
+        shell: bash
+        run: |
+          PROJ="${{ steps.proj.outputs.dir }}"
+          mkdir -p "$PROJ/release-dist"
+          APP_PATH=$(find "$PROJ/build/macos/Build/Products/Release" -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::未找到生成的 .app 包"
+            exit 1
+          fi
+          ARCH=$(uname -m)
+          ditto -c -k --keepParent "$APP_PATH" "$PROJ/release-dist/hanlink-macos-${ARCH}.zip"
+
+      - name: 编译 Android APK（按架构分包）
+        if: matrix.kind == 'android'
+        shell: bash
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: flutter build apk --release --split-per-abi
+
+      - name: 收集 Android APK
+        if: matrix.kind == 'android'
+        shell: bash
+        run: |
+          PROJ="${{ steps.proj.outputs.dir }}"
+          mkdir -p "$PROJ/release-dist"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            SRC="$PROJ/build/app/outputs/flutter-apk/app-${abi}-release.apk"
+            if [ -f "$SRC" ]; then
+              cp "$SRC" "$PROJ/release-dist/hanlink-android-${abi}.apk"
+            fi
+          done
+          ls -lh "$PROJ/release-dist"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.label }}-package
+          path: ${{ steps.proj.outputs.dir }}/release-dist/*
+          if-no-files-found: error
+
+  release:
+    name: 汇总生成统一下载页（Releases）
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载全部平台产物到同一目录
+        uses: actions/download-artifact@v4
+        with:
+          pattern: *-package
+          merge-multiple: true
+          path: dist
+
+      - name: 列出最终安装包
+        shell: bash
+        run: ls -lh dist
+
+      - name: 发布到 Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('hanlink-build-{0}', github.run_number) }}
+          name: HanLink 安装包（构建 #${{ github.run_number }}）
+          body: |
+            ## HanLink 安装包下载
+
+            - **安卓手机**：下载 `hanlink-android-arm64-v8a.apk`（现代手机首选，直接安装，无需解压）。
+            - **Windows 电脑**：下载 `hanlink-windows-x64.zip`，完整解压后双击 `HanLink.exe`（不要单独拖出 exe）。
+            - **Mac 电脑**：下载 `hanlink-macos-*.zip`，解压后首次右键「打开」。若提示已损坏，在终端运行 `xattr -cr ~/Downloads/HanLink.app`。
+
+            使用前请确保两端已安装并连接 Tailscale，被控端已安装 RustDesk 并开启「启用直接 IP 访问」（默认端口 21118）。
+          files: dist/*
+          overwrite_files: true
