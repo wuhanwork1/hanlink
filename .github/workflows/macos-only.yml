@@ -1,0 +1,61 @@
+name: Build HanLink macOS Direct
+
+'on':
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build_macos:
+    name: 编译 macOS (${{ matrix.arch_name }})
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch_name: arm64
+          - runner: macos-15-intel
+            arch_name: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Flutter SDK (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 生成并修补 macOS 平台工程
+        shell: bash
+        run: bash ./tool/prepare_platforms.sh --platforms macos --skip-pub-get
+
+      - name: 拉取依赖并编译 macOS Release
+        shell: bash
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter build macos --release
+
+      - name: 打包 HanLink.app 为 zip
+        shell: bash
+        run: |
+          mkdir -p release-dist
+          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::No .app bundle produced"
+            exit 1
+          fi
+          ARCH=$(uname -m)
+          ditto -c -k --keepParent "$APP_PATH" "release-dist/hanlink-macos-${ARCH}.zip"
+          ls -lh release-dist
+
+      - name: 上传 macOS 安装包产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: macOS-${{ matrix.arch_name }}-package
+          path: release-dist/hanlink-macos-*.zip
+          if-no-files-found: error
